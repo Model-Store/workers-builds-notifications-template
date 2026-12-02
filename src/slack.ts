@@ -199,16 +199,22 @@ function buildFallbackMessage(event: CloudflareEvent): SlackPayload {
 
 /**
  * Builds a Slack Block Kit payload for a build event.
+ *
+ * `releaseBranches` is the Worker's configured release list, when one exists.
+ * Without it a release branch such as `ci-deployment-STAGE` is not one of the
+ * names `isProductionBranch` knows, so a real stage deploy was announced as a
+ * "Preview Deploy".
  */
 export function buildSlackPayload(
 	event: CloudflareEvent,
 	previewUrl: string | null,
 	liveUrl: string | null,
 	logs: string[],
+	releaseBranches: string[] | null = null,
 ): SlackPayload {
 	const status = getBuildStatus(event);
 	const meta = event.payload?.buildTriggerMetadata;
-	const isProduction = isProductionBranch(meta?.branch);
+	const isProduction = isProductionBranch(meta?.branch, releaseBranches);
 
 	if (status.isSucceeded) {
 		return buildSuccessMessage(event, isProduction, previewUrl, liveUrl);

@@ -33,12 +33,72 @@ export function getBuildStatus(event: CloudflareEvent): BuildStatus {
  * Determines if a branch is a production branch.
  * Returns true for main, master, production, prod (case-insensitive).
  * Returns true for undefined (defaults to production).
+ *
+ * `releaseBranches` extends the list for a repository whose release branches are
+ * named differently: this app deploys from `ci-deployment-STAGE`,
+ * `ci-deployment-PROD`, and `ci-deployment-PRE-PROD`, none of which matched, so
+ * every successful stage deploy was announced as a "Preview Deploy".
  */
-export function isProductionBranch(branch: string | undefined): boolean {
+export function isProductionBranch(branch: string | undefined, releaseBranches?: string[] | null): boolean {
 	if (!branch) return true;
-	return ["main", "master", "production", "prod"].includes(
-		branch.toLowerCase(),
-	);
+	if (["main", "master", "production", "prod"].includes(branch.toLowerCase())) return true;
+	return (releaseBranches ?? []).some((entry) => entry.toLowerCase() === branch.toLowerCase());
+}
+
+// =============================================================================
+// NOTIFICATION SCOPE
+// =============================================================================
+
+/**
+ * The release branches configured for a Worker, or null when unset.
+ *
+ * Optional: `SLACK_RELEASE_BRANCHES` lists, per Worker, the branches that count
+ * as a release. Format `workerName=branch1,branch2`, entries separated by `;`:
+ *
+ *     SLACK_RELEASE_BRANCHES="lisa-ai-web-app-stage=ci-deployment-STAGE"
+ *
+ * A Worker left out falls back to a bare `branch1,branch2` entry if one exists,
+ * and otherwise has no configured list — every build notifies, which is what the
+ * other repositories sharing this notifier expect.
+ */
+export function releaseBranchesFor(event: CloudflareEvent, config: string | undefined): string[] | null {
+	const workerName = event.source?.workerName;
+	let globalBranches: string[] | null = null;
+	for (const entry of (config ?? "").split(";").map((value) => value.trim()).filter(Boolean)) {
+		const separator = entry.indexOf("=");
+		if (separator === -1) {
+			globalBranches = splitBranches(entry);
+			continue;
+		}
+		if (entry.slice(0, separator).trim() === workerName) {
+			return splitBranches(entry.slice(separator + 1));
+		}
+	}
+	return globalBranches;
+}
+
+/**
+ * Decides whether a build event should reach Slack.
+ *
+ * This is what separates a release from a Preview. Workers Builds treats every
+ * branch except the Worker's production branch as a Preview branch, so a push to
+ * `develop`, to another Worker's release branch, or to a `rushflow/*` task
+ * branch all produce builds of the same Worker with the same event types — and
+ * with the stage Worker's own release deploy command when started by hand. The
+ * branch alone is the reliable way to tell them apart.
+ */
+export function isNotifyingBuild(event: CloudflareEvent, config: string | undefined): boolean {
+	const releaseBranches = releaseBranchesFor(event, config);
+	if (releaseBranches === null) return true;
+	const branch = event.payload?.buildTriggerMetadata?.branch;
+	return typeof branch === "string" && releaseBranches.includes(branch);
+}
+
+function splitBranches(value: string): string[] {
+	return value
+		.split(",")
+		.map((branch) => branch.trim())
+		.filter(Boolean);
 }
 
 // =============================================================================

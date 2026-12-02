@@ -11,6 +11,20 @@
 	"observability": {
 		"enabled": true
 	},
+	/**
+	 * Notification scope.
+	 *
+	 * Workers Builds treats every branch except a Worker's production branch as a
+	 * Preview branch, and the Workers that share this queue all have their own
+	 * production branch. Without a per-Worker list, a push to `develop`, a task
+	 * branch, or another Worker's release branch is announced as a deployment.
+	 *
+	 * `workerName=branch1,branch2` is authoritative for that Worker; a Worker with
+	 * no entry notifies on every build. Entries are separated by `;`.
+	 */
+	"vars": {
+		"SLACK_RELEASE_BRANCHES": "lisa-ai-web-app-stage=ci-deployment-STAGE;lisa-ai-web-app-prod=ci-deployment-PROD;lisa-ai-web-app-pre-prod=ci-deployment-PRE-PROD"
+	},
 	"assets": {
 		"directory": "./public"
 	},
