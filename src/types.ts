@@ -9,6 +9,13 @@
 export interface Env {
 	SLACK_WEBHOOK_URL: string;
 	CLOUDFLARE_API_TOKEN: string;
+	/**
+	 * Optional allowlist, so a shared notifier does not report branches of one
+	 * repository that never notify. Format: `branch1,branch2` for every Worker,
+	 * or `workerName=branch1,branch2` to scope it. Entries are separated by `;`.
+	 * Unset means every non-Preview build notifies.
+	 */
+	SLACK_RELEASE_BRANCHES?: string;
 }
 
 // =============================================================================

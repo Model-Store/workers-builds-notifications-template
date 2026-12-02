@@ -535,6 +535,149 @@ describe("Workers Builds Notifications", () => {
 	});
 
 	// =========================================================================
+	// PREVIEW AND BRANCH FILTERING
+	// =========================================================================
+
+	describe("Preview and branch filtering", () => {
+		function succeedWith(deployCommand: string, branch: string, workerName = "test-worker"): CloudflareEvent {
+			return createMockEvent({
+				type: "cf.workersBuilds.worker.build.succeeded",
+				source: { type: "workersBuilds.worker", workerName },
+				payload: {
+					buildUuid: "build-123",
+					status: "stopped",
+					buildOutcome: "success",
+					createdAt: "2025-05-01T02:48:57.132Z",
+					buildTriggerMetadata: {
+						buildTriggerSource: "push_event",
+						branch,
+						commitHash: "abc123def456",
+						commitMessage: "Task branch push",
+						author: "dev@example.com",
+						buildCommand: "npm run build:cloudflare",
+						deployCommand,
+						rootDirectory: "/",
+						repoName: "lisa-web",
+						providerAccountName: "lisa-ai-team",
+						providerType: "github",
+					},
+				},
+			});
+		}
+
+		function mockOkFetch() {
+			mockFetch((url) => {
+				if (url.includes("/builds/builds/") && !url.includes("/logs")) {
+					return new Response(JSON.stringify({ result: {} }));
+				}
+				if (url.includes("/subdomain")) {
+					return new Response(JSON.stringify({ result: { subdomain: "test" } }));
+				}
+				if (url.includes("hooks.slack.com")) {
+					return new Response("ok");
+				}
+				return new Response("Not found", { status: 404 });
+			});
+		}
+
+		// The stage Worker's real configuration: only its release branch notifies.
+		const scopedEnv = {
+			...env,
+			SLACK_RELEASE_BRANCHES: "lisa-ai-web-app-stage=ci-deployment-STAGE",
+		} as typeof env;
+
+		it("should stay silent for a task branch Preview of the stage Worker", async () => {
+			mockOkFetch();
+			const event = succeedWith("npm run preview:cloudflare", "rushflow/SOFT-3965-feed-video-autoplay", "lisa-ai-web-app-stage");
+
+			await worker.queue(createMessageBatch("builds-event-subscriptions", [createQueueMessage(event)]), scopedEnv);
+
+			expect(slackPayloads).toHaveLength(0);
+		});
+
+		it("should stay silent for a Preview still using `wrangler preview`", async () => {
+			mockOkFetch();
+			const event = succeedWith("npx wrangler preview", "develop", "lisa-ai-web-app-stage");
+
+			await worker.queue(createMessageBatch("builds-event-subscriptions", [createQueueMessage(event)]), scopedEnv);
+
+			expect(slackPayloads).toHaveLength(0);
+		});
+
+		it("should not fetch logs for a failed Preview build", async () => {
+			mockOkFetch();
+			const event = createMockEvent({
+				type: "cf.workersBuilds.worker.build.failed",
+				source: { type: "workersBuilds.worker", workerName: "lisa-ai-web-app-stage" },
+				payload: {
+					buildUuid: "build-failed",
+					status: "stopped",
+					buildOutcome: "failure",
+					createdAt: "2025-05-01T02:48:57.132Z",
+					buildTriggerMetadata: {
+						buildTriggerSource: "push_event",
+						branch: "rushflow/soft-4046-download-ownership",
+						commitHash: "abc123",
+						commitMessage: "",
+						author: "",
+						buildCommand: "npm run build:cloudflare",
+						deployCommand: "npm run preview:cloudflare",
+						rootDirectory: "/",
+						repoName: "lisa-web",
+						providerAccountName: "lisa-ai-team",
+						providerType: "github",
+					},
+				},
+			});
+
+			await worker.queue(createMessageBatch("builds-event-subscriptions", [createQueueMessage(event)]), scopedEnv);
+
+			expect(slackPayloads).toHaveLength(0);
+			expect(fetchCalls.some((call) => call.url.includes("/logs"))).toBe(false);
+		});
+
+		it("should notify for the stage release branch", async () => {
+			mockOkFetch();
+			const event = succeedWith("npm run deploy:cloudflare:stage", "ci-deployment-STAGE", "lisa-ai-web-app-stage");
+
+			await worker.queue(createMessageBatch("builds-event-subscriptions", [createQueueMessage(event)]), scopedEnv);
+
+			expect(slackPayloads).toHaveLength(1);
+			expect(slackPayloads[0].blocks[0].text.text).toContain("Production Deploy");
+		});
+
+		it("should stay silent for a manual build of a task branch", async () => {
+			mockOkFetch();
+			// A dashboard "Retry"/"Deploy" runs the release deploy command on a
+			// branch that is not a release, which is how one reached Slack before.
+			const event = succeedWith("npm run deploy:cloudflare:stage", "rushflow/soft-4046-download-ownership", "lisa-ai-web-app-stage");
+
+			await worker.queue(createMessageBatch("builds-event-subscriptions", [createQueueMessage(event)]), scopedEnv);
+
+			expect(slackPayloads).toHaveLength(0);
+		});
+
+		it("should keep notifying a Worker with no allowlist entry", async () => {
+			mockOkFetch();
+			const otherWorker = succeedWith("npx wrangler deploy", "main", "lisa-ai-website");
+
+			await worker.queue(createMessageBatch("builds-event-subscriptions", [createQueueMessage(otherWorker)]), scopedEnv);
+
+			expect(slackPayloads).toHaveLength(1);
+			expect(slackPayloads[0].blocks[0].text.text).toContain("lisa-ai-website");
+		});
+
+		it("should keep notifying every Worker when SLACK_RELEASE_BRANCHES is unset", async () => {
+			mockOkFetch();
+			const stageTask = succeedWith("npm run preview:cloudflare", "rushflow/soft-4046-download-ownership", "lisa-ai-web-app-stage");
+
+			await worker.queue(createMessageBatch("builds-event-subscriptions", [createQueueMessage(stageTask)]), env);
+
+			expect(slackPayloads).toHaveLength(1);
+		});
+	});
+
+	// =========================================================================
 	// METADATA HANDLING
 	// =========================================================================
 

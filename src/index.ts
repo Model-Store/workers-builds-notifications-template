@@ -13,7 +13,7 @@
  */
 
 import type { Env, CloudflareEvent } from "./types";
-import { getBuildStatus } from "./helpers";
+import { getBuildStatus, isNotifyingBuild, releaseBranchesFor } from "./helpers";
 import { fetchBuildUrls, fetchBuildLogs } from "./api";
 import { buildSlackPayload, sendSlackNotification } from "./slack";
 
@@ -44,6 +44,16 @@ export default {
 					continue;
 				}
 
+				// Skip builds outside this Worker's release branches. Workers Builds
+				// builds every branch except the production branch as a Preview, so
+				// a task branch, `develop`, or another Worker's release branch push
+				// arrives here looking like a deployment.
+				const releaseBranches = releaseBranchesFor(event, env.SLACK_RELEASE_BRANCHES);
+				if (!isNotifyingBuild(event, env.SLACK_RELEASE_BRANCHES)) {
+					message.ack();
+					continue;
+				}
+
 				const status = getBuildStatus(event);
 
 				// Fetch additional data based on build status
@@ -58,7 +68,7 @@ export default {
 				}
 
 				// Build and send Slack notification
-				const payload = buildSlackPayload(event, previewUrl, liveUrl, logs);
+				const payload = buildSlackPayload(event, previewUrl, liveUrl, logs, releaseBranches);
 				await sendSlackNotification(env.SLACK_WEBHOOK_URL, payload);
 
 				message.ack();
